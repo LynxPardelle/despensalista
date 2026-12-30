@@ -1,0 +1,53 @@
+[
+  {
+    "id": "home",
+    "path": "/",
+    "title": "Inicio",
+    "controls": [
+      {
+        "id": "hero",
+        "type": "text",
+        "label": "Título principal"
+      },
+      {
+        "id": "plans",
+        "type": "link",
+        "label": "Ver planes"
+      }
+    ]
+  },
+  {
+    "id": "plans",
+    "path": "/planes",
+    "title": "Planes",
+    "controls": [
+      {
+        "id": "heading",
+        "type": "text",
+        "label": "Título de planes"
+      },
+      {
+        "id": "free",
+        "type": "text",
+        "label": "Plan gratis"
+      }
+    ]
+  },
+  {
+    "id": "pantry",
+    "path": "/pantry",
+    "title": "Despensa",
+    "controls": [
+      {
+        "id": "profile",
+        "type": "link",
+        "label": "Perfil y preferencias"
+      },
+      {
+        "id": "entry",
+        "type": "text",
+        "label": "Entrada nueva"
+      }
+    ]
+  }
+]
