@@ -15,12 +15,12 @@
 <main id="contenido">
   @if (showPlans) {
     <section class="plans-section page-width" aria-labelledby="plans-title">
-      <h1 id="plans-title">Planes para tu hogar</h1>
+      <h1 id="plans-title" data-qa-target="heading">Planes para tu hogar</h1>
       <p class="intro">Organiza lo que tienes en casa, prepara la próxima compra y comparte la despensa.</p>
 
       <div class="plans">
         <article class="plan" aria-labelledby="free-title">
-          <h2 id="free-title">Gratis</h2>
+          <h2 id="free-title" data-qa-target="free">Gratis</h2>
           <p class="price">$0 <span>MXN al mes</span></p>
           <ul>
             <li>Hasta 2 integrantes por hogar</li>
@@ -63,11 +63,11 @@
   } @else {
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <h1 id="hero-title">Tu despensa,<br />a la vista.</h1>
+        <h1 id="hero-title" data-qa-target="hero">Tu despensa,<br />a la vista.</h1>
         <p>Ve qué tienes en casa, qué conviene usar primero y qué te falta comprar.</p>
         <div class="hero-actions">
           <a class="action" href="/login">Empieza gratis <span aria-hidden="true">↗</span></a>
-          <a class="text-link" href="/planes">Ver planes</a>
+          <a class="text-link" href="/planes" data-qa-target="plans">Ver planes</a>
         </div>
       </div>
       <picture class="hero-media">
