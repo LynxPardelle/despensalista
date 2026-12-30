@@ -1,6 +1,6 @@
 import { InjectModel } from '@nestjs/mongoose';
 import { Injectable } from '@nestjs/common';
-import { FilterQuery, Model } from 'mongoose';
+import { QueryFilter, Model } from 'mongoose';
 import {
   Product,
   ProductPrimitives,
@@ -55,7 +55,7 @@ export class MongoProductRepository implements ProductRepository {
   }
 
   async findAll(filter?: ProductFilter): Promise<Product[]> {
-    const query: FilterQuery<ProductDocument> = {};
+    const query: QueryFilter<ProductDocument> = {};
 
     if (filter?.userId) {
       query.userId = filter.userId;

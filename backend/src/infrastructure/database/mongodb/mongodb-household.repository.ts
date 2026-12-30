@@ -815,7 +815,7 @@ export class MongoHouseholdRepository
     existingUserId?: string,
   ): Promise<void> {
     if (memberLimit === null) return;
-    const filter = { entityType: 'HOUSEHOLD_MEMBERSHIP', householdId };
+    const filter = { entityType: 'HOUSEHOLD_MEMBERSHIP', householdId } as const;
     const count = await this.householdModel
       .countDocuments(filter)
       .limit(memberLimit)
