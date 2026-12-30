@@ -7,6 +7,7 @@ import {
   UserPreferencesPatch,
   UserPreferencesPrimitives,
 } from '../../../domain/value-objects/user-preferences.vo';
+import { UserAccountStatus } from '../../../domain/enums';
 import { UserId } from '../../../domain/value-objects/user-id.vo';
 import { UserDocument } from './schemas/user.schema';
 
@@ -44,7 +45,7 @@ export class MongoUserPreferencesDao implements UserPreferencesDao {
       .findOneAndUpdate(
         {
           id: userId.toString(),
-          status: 'active',
+          status: UserAccountStatus.ACTIVE,
           $or: [
             { deletionFenceExpiresAt: { $exists: false } },
             { deletionFenceExpiresAt: { $lte: now } },

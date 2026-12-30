@@ -1,5 +1,6 @@
 import { Component, inject } from '@angular/core';
 import { Router } from '@angular/router';
+import { QaReview } from './qa/qa-review';
 import { environment } from '../environments/environment';
 
 @Component({
@@ -11,8 +12,11 @@ import { environment } from '../environments/environment';
 export class AppComponent {
   readonly title = environment.appName;
   private readonly router = inject(Router);
+  private readonly qa = inject(QaReview);
 
   protected get reportUrl(): string | undefined {
+    // The SDK provides the floating action only on an opted-in testing screen.
+    if (this.qa.report()) return undefined;
     const segment = this.router.url.split(/[/?#]/)[1];
     switch (segment) {
       case 'feedback': return undefined;
