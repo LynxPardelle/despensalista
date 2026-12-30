@@ -1,6 +1,7 @@
 import { Connection, createConnection, Model } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { UserDevice } from '../../../domain/entities/user-device.entity';
+import { UserAccountStatus } from '../../../domain/enums';
 import { UserId } from '../../../domain/value-objects/user-id.vo';
 import { UserPreferences } from '../../../domain/value-objects/user-preferences.vo';
 import { MongoUserDeviceRepository } from './mongodb-user-device.repository';
@@ -37,7 +38,7 @@ describe('Mongo account-owned writes', () => {
       username: 'user',
       normalizedUsername: 'user',
       authSubjectIds: [],
-      status: 'active',
+      status: UserAccountStatus.ACTIVE,
       createdAt: new Date('2026-09-01T00:00:00.000Z'),
       updatedAt: new Date('2026-09-01T00:00:00.000Z'),
     });
