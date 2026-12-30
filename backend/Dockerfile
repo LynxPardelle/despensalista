@@ -18,7 +18,8 @@ ENV NODE_ENV=production
 
 WORKDIR /app
 
-RUN rm -rf /usr/local/lib/node_modules/npm \
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client \
+    && rm -rf /usr/local/lib/node_modules/npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=build --chown=node:node /app/package*.json ./
