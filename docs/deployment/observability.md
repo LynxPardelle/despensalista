@@ -25,8 +25,8 @@ The snapshot includes request counts, error counts, slow-request counts, average
 - This optional `/api/metrics` snapshot has no external exporter or durable
   backend; its route aggregates are process-local and reset with Lambda.
 - It is not the production alert path. The versioned serverless stack uses
-  bounded CloudWatch API/Lambda logs and four standard production alarms; SNS
-  delivery still requires an operator to confirm a real subscription.
+  bounded API/Lambda logs and a single production alarm for CodeDeploy rollback.
+  SNS delivery requires a confirmed subscription.
 - Public availability is checked by the hourly GitHub smoke instead of paid
   CloudWatch Synthetics. See `docs/operations/production-runbook.md` for the
   current controls and cost boundary.

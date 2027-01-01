@@ -183,34 +183,13 @@ test('delivery IAM scopes Cognito by stage tags without depending on the user po
   }
 });
 
-test('the production email alarm uses the existing operations SNS topic by ARN', () => {
-  const prod = synthesize('prod');
-  const dev = synthesize('dev');
-  const alarm = namedResource(
-    prod,
-    'AWS::CloudWatch::Alarm',
-    'AlarmName',
-    'despensalista-prod-cognito-email-quota-errors',
-  );
-
-  assert.equal(alarm.Properties.Namespace, 'AWS/Lambda');
-  assert.equal(alarm.Properties.MetricName, 'Errors');
-  assert.equal(alarm.Properties.Threshold, 1);
-  assert.deepEqual(alarm.Properties.AlarmActions, [{
-    'Fn::Join': ['', [
-      'arn:', { Ref: 'AWS::Partition' }, ':sns:', { Ref: 'AWS::Region' },
-      ':', { Ref: 'AWS::AccountId' }, ':despensalista-prod-operations-alarms',
-    ]],
-  }]);
-  assert.equal(Object.values(prod).some((resource) => resource.Type === 'AWS::SNS::Topic'), false);
-  assert.equal(
-    Object.values(dev).filter((resource) => resource.Type === 'AWS::CloudWatch::Alarm').length,
-    0,
-  );
-  assert.equal(
-    Object.values(prod).some((resource) => resource.Type.includes('WAF')),
-    false,
-  );
+test('the email quota guard does not create alarm, topic or WAF resources', () => {
+  for (const stage of ['dev', 'tst', 'prod'] as const) {
+    const resources = Object.values(synthesize(stage));
+    assert.equal(resources.some((resource) => resource.Type === 'AWS::CloudWatch::Alarm'), false);
+    assert.equal(resources.some((resource) => resource.Type === 'AWS::SNS::Topic'), false);
+    assert.equal(resources.some((resource) => resource.Type.includes('WAF')), false);
+  }
 });
 
 test('production SES keeps duplicate email forwarding disabled after SNS feedback setup', () => {

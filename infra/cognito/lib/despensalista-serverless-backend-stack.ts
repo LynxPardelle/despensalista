@@ -19,13 +19,12 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
-import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import { Construct } from 'constructs';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { applyRuntimeBoundary, cfdiRequestDeployment, deliveryInventory, googleMfaEnabled, requireGoogleMfaOrigin, renewalNoticeDeployment, renewalNoticeSesAccountPolicy, renewalNoticeSesPolicy, stripeBillingDeployment } from './stage-delivery';
+import { applyRuntimeBoundary, cfdiRequestDeployment, googleMfaEnabled, requireGoogleMfaOrigin, renewalNoticeDeployment, renewalNoticeSesAccountPolicy, renewalNoticeSesPolicy, stripeBillingDeployment } from './stage-delivery';
 import { PublicProductionDomain, publicProductionDomain } from './public-production-domain';
 
 interface DespensaListaServerlessBackendStackProps extends cdk.StackProps {
@@ -462,18 +461,6 @@ export class DespensaListaServerlessBackendStack extends cdk.Stack {
       projectName,
       stage,
     );
-    const enableFlatRateWaf = this.readBooleanContext(
-      'enableFlatRateWaf',
-      Boolean(deliveryInventory(stage).subscriptionArn) ||
-        this.readBooleanContext('controlPlaneBootstrap', false),
-    );
-    const webAcl = enableFlatRateWaf
-      ? this.createFlatRateWebAcl(
-          projectName,
-          stage,
-          originVerifyHeaderName,
-        )
-      : undefined;
     const spaRewrite = {
       eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
       function: this.createSpaRewriteFunction(projectName, stage, publicDomain),
@@ -516,21 +503,7 @@ export class DespensaListaServerlessBackendStack extends cdk.Stack {
       httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
       minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
-      webAclId: webAcl?.attrArn,
     });
-    if (webAcl) {
-      // Native CF registration fails/rolls back the WAF if FREE enrollment fails.
-      const subscription = new cdk.CfnResource(this, 'CloudFrontFreeSubscription', {
-        type: 'AWS::PricingPlanManager::Subscription',
-        properties: {
-          PlanFamily: 'CloudFront',
-          PlanTier: 'FREE',
-          UsageLevel: 'DEFAULT',
-          ResourceArns: [distribution.distributionArn, webAcl.attrArn],
-        },
-      });
-      new cdk.CfnOutput(this, 'CloudFrontFreeSubscriptionArn', { value: subscription.ref });
-    }
 
     const alarmTopic = isProduction
       ? new sns.Topic(this, 'OperationsAlarmTopic', {
@@ -538,21 +511,11 @@ export class DespensaListaServerlessBackendStack extends cdk.Stack {
           displayName: 'DespensaLista production alarms',
         })
       : undefined;
-    const deploymentAlarms = isProduction && alarmTopic
-      ? this.createProductionAlarms(
-          projectName,
-          stage,
-          liveAlias,
-          httpApi,
-          distribution,
-          alarmTopic,
-        )
-      : [];
-
-    if (isProduction) {
+    if (alarmTopic) {
+      const rollbackAlarm = this.createRollbackAlarm(projectName, stage, liveAlias, alarmTopic);
       new codedeploy.LambdaDeploymentGroup(this, 'BackendDeploymentGroup', {
         alias: liveAlias,
-        alarms: deploymentAlarms.slice(0, 1),
+        alarms: [rollbackAlarm],
         autoRollback: {
           deploymentInAlarm: true,
           failedDeployment: true,
@@ -633,14 +596,6 @@ export class DespensaListaServerlessBackendStack extends cdk.Stack {
       value: distribution.distributionDomainName,
     });
     new cdk.CfnOutput(this, 'WebBucketName', { value: webBucket.bucketName });
-    if (webAcl) {
-      new cdk.CfnOutput(this, 'FlatRateWebAclArn', {
-        value: webAcl.attrArn,
-      });
-      new cdk.CfnOutput(this, 'FlatRateWebAclId', {
-        value: webAcl.attrId,
-      });
-    }
     if (alarmTopic) {
       new cdk.CfnOutput(this, 'OperationsAlarmTopicArn', {
         value: alarmTopic.topicArn,
@@ -853,198 +808,29 @@ function handler(event) {
 `;
   }
 
-  private createFlatRateWebAcl(
-    projectName: string,
-    stage: string,
-    originVerifyHeaderName: string,
-  ): wafv2.CfnWebACL {
-    const visibility = (metricName: string): wafv2.CfnWebACL.VisibilityConfigProperty => ({
-      cloudWatchMetricsEnabled: true,
-      metricName,
-      sampledRequestsEnabled: false,
-    });
-    const noTransformation: wafv2.CfnWebACL.TextTransformationProperty[] = [
-      { priority: 0, type: 'NONE' },
-    ];
-    const normalizedTransformations: wafv2.CfnWebACL.TextTransformationProperty[] = [
-      { priority: 0, type: 'URL_DECODE' },
-      { priority: 1, type: 'LOWERCASE' },
-    ];
-    const rules: wafv2.CfnWebACL.RuleProperty[] = [
-      {
-        name: 'PerIpRateLimit',
-        priority: 0,
-        action: { block: {} },
-        statement: {
-          rateBasedStatement: {
-            aggregateKeyType: 'IP',
-            evaluationWindowSec: 300,
-            limit: 500,
-          },
-        },
-        visibilityConfig: visibility(`${projectName}-${stage}-rate-limit`),
-      },
-      {
-        name: 'KnownScannerPaths',
-        priority: 1,
-        action: { block: {} },
-        statement: {
-          regexMatchStatement: {
-            fieldToMatch: { uriPath: {} },
-            regexString:
-              '^/(?:\\.env|\\.git(?:/|$)|wp-admin(?:/|$)|wp-login\\.php|phpmyadmin(?:/|$)|server-status(?:/|$))',
-            textTransformations: normalizedTransformations,
-          },
-        },
-        visibilityConfig: visibility(`${projectName}-${stage}-scanner-paths`),
-      },
-      {
-        name: 'ViewerOriginHeader',
-        priority: 2,
-        action: { block: {} },
-        statement: {
-          sizeConstraintStatement: {
-            comparisonOperator: 'GT',
-            fieldToMatch: { singleHeader: { Name: originVerifyHeaderName } },
-            size: 0,
-            textTransformations: noTransformation,
-          },
-        },
-        visibilityConfig: visibility(`${projectName}-${stage}-oversized-body`),
-      },
-      {
-        name: 'QueryInjection',
-        priority: 3,
-        action: { block: {} },
-        statement: {
-          orStatement: {
-            statements: [
-              {
-                sqliMatchStatement: {
-                  fieldToMatch: { allQueryArguments: {} },
-                  sensitivityLevel: 'LOW',
-                  textTransformations: normalizedTransformations,
-                },
-              },
-              {
-                xssMatchStatement: {
-                  fieldToMatch: { allQueryArguments: {} },
-                  textTransformations: normalizedTransformations,
-                },
-              },
-            ],
-          },
-        },
-        visibilityConfig: visibility(`${projectName}-${stage}-query-injection`),
-      },
-      {
-        name: 'AllowedHttpMethods',
-        priority: 4,
-        action: { block: {} },
-        statement: {
-          notStatement: {
-            statement: {
-              regexMatchStatement: {
-                fieldToMatch: { method: {} },
-                regexString: '^(?:GET|HEAD|OPTIONS|POST|PUT|PATCH|DELETE)$',
-                textTransformations: noTransformation,
-              },
-            },
-          },
-        },
-        visibilityConfig: visibility(`${projectName}-${stage}-http-methods`),
-      },
-    ];
-    const webAcl = new wafv2.CfnWebACL(this, 'FlatRateWebAcl', {
-      defaultAction: { allow: {} },
-      description:
-        'Five individual rules compatible with the CloudFront flat-rate Free plan.',
-      name: `${projectName}-${stage}-flat-rate`,
-      rules,
-      scope: 'CLOUDFRONT',
-      visibilityConfig: visibility(`${projectName}-${stage}-web-acl`),
-    });
-    // Do not retain an un-enrolled ACL on failed initial deployment: PAYG is $5+.
-    webAcl.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-
-    return webAcl;
-  }
-
-  private createProductionAlarms(
+  private createRollbackAlarm(
     projectName: string,
     stage: string,
     liveAlias: lambda.Alias,
-    httpApi: apigatewayv2.HttpApi,
-    distribution: cloudfront.Distribution,
     topic: sns.Topic,
-  ): cloudwatch.Alarm[] {
-    const commonProps = {
+  ): cloudwatch.Alarm {
+    const alarm = new cloudwatch.Alarm(this, 'BackendErrorsAlarm', {
       actionsEnabled: true,
       datapointsToAlarm: 1,
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-    };
-    const alarms = [
-      new cloudwatch.Alarm(this, 'BackendErrorsAlarm', {
-        ...commonProps,
-        alarmDescription: 'The live backend alias returned an error.',
-        alarmName: `${projectName}-${stage}-backend-errors`,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        metric: liveAlias.metricErrors({
-          period: cdk.Duration.minutes(5),
-          statistic: 'Sum',
-        }),
-        threshold: 1,
+      alarmDescription: 'The live backend alias returned an error.',
+      alarmName: `${projectName}-${stage}-backend-errors`,
+      comparisonOperator:
+        cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      metric: liveAlias.metricErrors({
+        period: cdk.Duration.minutes(5),
+        statistic: 'Sum',
       }),
-      new cloudwatch.Alarm(this, 'ApiServerErrorsAlarm', {
-        ...commonProps,
-        alarmDescription: 'The public HTTP API returned a 5xx response.',
-        alarmName: `${projectName}-${stage}-api-5xx`,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        metric: new cloudwatch.Metric({
-          namespace: 'AWS/ApiGateway',
-          metricName: '5xx',
-          dimensionsMap: {
-            ApiId: httpApi.apiId,
-            Stage: '$default',
-          },
-          period: cdk.Duration.minutes(5),
-          statistic: 'Sum',
-        }),
-        threshold: 1,
-      }),
-      new cloudwatch.Alarm(this, 'BackendThrottlesAlarm', {
-        ...commonProps,
-        alarmDescription: 'The live backend alias was throttled.',
-        alarmName: `${projectName}-${stage}-backend-throttles`,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        metric: liveAlias.metricThrottles({
-          period: cdk.Duration.minutes(5),
-          statistic: 'Sum',
-        }),
-        threshold: 1,
-      }),
-      new cloudwatch.Alarm(this, 'CloudFrontServerErrorsAlarm', {
-        ...commonProps,
-        alarmDescription: 'CloudFront 5xx error rate exceeded five percent.',
-        alarmName: `${projectName}-${stage}-cloudfront-5xx-rate`,
-        comparisonOperator:
-          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        metric: distribution.metric5xxErrorRate({
-          period: cdk.Duration.minutes(5),
-          statistic: 'Average',
-        }),
-        threshold: 5,
-      }),
-    ];
-    const action = new cloudwatchActions.SnsAction(topic);
-
-    alarms.forEach((alarm) => alarm.addAlarmAction(action));
-
-    return alarms;
+      threshold: 1,
+    });
+    alarm.addAlarmAction(new cloudwatchActions.SnsAction(topic));
+    return alarm;
   }
 
   private createResponseHeadersPolicy(
