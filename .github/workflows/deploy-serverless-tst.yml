@@ -153,7 +153,7 @@ jobs:
 
       - name: Reconcile exact published release
         id: reconcile
-        run: node .github/scripts/deployment-state.mjs reconcile tst .release
+        run: node .github/scripts/deployment-state.mjs reconcile tst .release "$GITHUB_SHA"
 
       - name: Restore tst writer concurrency
         id: release_writers
@@ -169,7 +169,7 @@ jobs:
             --function-name despensalista-tst-backend-api --qualifier live \
             --query 'Environment.Variables.FEEDBACK_TABLE' --output text)"
           test "$feedback_table" = despensalista-tst-feedback
-          node .github/scripts/smoke.mjs --base-url "https://$APP_DOMAIN_NAME" --attempts 18 --delay-ms 10000 --verify-feedback true
+          node .github/scripts/smoke.mjs --base-url "https://$APP_DOMAIN_NAME" --attempts 18 --delay-ms 10000 --verify-feedback true --test-deployment "$GITHUB_SHA"
 
       - name: Restore previous frontend and backend after failed publish or smoke
         if: failure() && (steps.drain.outcome == 'failure' || steps.deploy.outcome == 'failure' || steps.activate.outcome == 'failure' || steps.reconcile.outcome == 'failure' || steps.release_writers.outcome == 'failure' || steps.smoke.outcome == 'failure')
