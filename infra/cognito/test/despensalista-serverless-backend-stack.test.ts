@@ -600,7 +600,7 @@ test('household switching is enabled in dev, tst and production', () => {
   }
 });
 
-test('production infrastructure has bounded logs and no more than four alarms', () => {
+test('production infrastructure retains bounded logs and only the rollback alarm', () => {
   productionTemplate.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
     AccessLogSettings: {
       DestinationArn: {},
@@ -618,8 +618,14 @@ test('production infrastructure has bounded logs and no more than four alarms', 
   });
   assert.equal(
     Object.keys(productionTemplate.findResources('AWS::CloudWatch::Alarm')).length,
-    4,
+    1,
   );
+  productionTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
+    AlarmName: 'despensalista-prod-backend-errors',
+    MetricName: 'Errors',
+    Threshold: 1,
+    AlarmActions: [{ Ref: Object.keys(productionTemplate.findResources('AWS::SNS::Topic'))[0] }],
+  });
   assert.equal(
     Object.keys(productionTemplate.findResources('AWS::SNS::Topic')).length,
     1,
@@ -688,7 +694,7 @@ test('production resumes account deletion through the live alias every fifteen m
   });
 });
 
-test('production protects the API origin and prepares a five-rule flat-rate WAF', () => {
+test('production protects the API origin without creating a web ACL even with legacy context', () => {
   assert.equal(
     Object.keys(productionTemplate.findResources('AWS::SecretsManager::Secret')).length,
     1,
@@ -698,21 +704,11 @@ test('production protects the API origin and prepares a five-rule flat-rate WAF'
   assert.match(serialized, /ORIGIN_VERIFY_HEADER_VALUE/);
   assert.match(serialized, /x-despensalista-origin-verify/);
 
-  const webAcls = productionTemplate.findResources('AWS::WAFv2::WebACL');
-  assert.equal(Object.keys(webAcls).length, 1);
-  const [webAcl] = Object.values(webAcls);
-  assert.equal(webAcl.Properties?.Rules?.length, 5);
+  productionTemplate.resourceCountIs('AWS::WAFv2::WebACL', 0);
+  productionTemplate.resourceCountIs('AWS::PricingPlanManager::Subscription', 0);
   productionTemplate.hasResourceProperties('AWS::CloudFront::Distribution', {
-    DistributionConfig: {
-      WebACLId: {},
-    },
+    DistributionConfig: { WebACLId: Match.absent() },
   });
-  productionTemplate.hasResourceProperties('AWS::PricingPlanManager::Subscription', {
-    PlanFamily: 'CloudFront', PlanTier: 'FREE', UsageLevel: 'DEFAULT',
-  });
-  for (const resource of Object.values(webAcls)) {
-    assert.equal(resource.DeletionPolicy, 'Delete');
-  }
 });
 
 test('test stage owns and retains an isolated origin secret with no paid alarms', () => {

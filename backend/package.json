@@ -51,6 +51,9 @@
     "fastify": "^5.12.1",
     "@nestjs/swagger": {
       "js-yaml": "5.4.2"
+    },
+    "@fastify/static": {
+      "glob": "15.0.14"
     }
   },
   "devDependencies": {

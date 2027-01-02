@@ -210,9 +210,8 @@ schema 2, so the next deployment preserves the monthly purchase totals. In the
 legacy path, the workflow scans `pk`, `entityType`, and `deleting` in the `users`
 table and conditionally deletes `PANTRY_QUOTA` rows whose deletion fence is absent
 or false. A row with `deleting=true` is excluded. Both paths drain writers.
-Increment the quota schema output for the next incompatible quota change. API 5xx remains an operational/SNS alarm but is
-not attached to CodeDeploy because the intentional concurrency-zero window can
-produce 5xx responses. Initial deployments have no previous release to restore.
+Increment the quota schema output for the next incompatible quota change. Review API 5xx metrics manually during releases. The intentional
+concurrency-zero window can produce 5xx responses. Initial deployments have no previous release to restore.
 
 For a manual rollback, use GitHub Actions **Rollback Serverless Release**. Select
 the branch matching `stage` and supply the complete 40-character commit SHA of a
@@ -318,16 +317,11 @@ limits remain 10 requests/second with a burst of 30, and the origin-verification
 secret prevents direct API Gateway bypass. Do not enable verbose request/response
 logging while debugging.
 
-Four production alarms cover Lambda errors, Lambda throttling, API 5xx, and
-CloudFront 5xx rate. The Cognito managed-email alarm sends quota rejections and
-guard errors to the same operations SNS topic. An operator must confirm the SNS
-subscription and verify receipt of an alarm notification. When updating the
-Cognito alarm independently, review an administrator change set scoped to
-`despensalista-prod-cognito` with the active production domain and billing
-contexts. Verify `despensalista-prod-cognito-email-quota-errors` has the existing
-`despensalista-prod-operations-alarms` ARN in `AlarmActions` after deployment.
-The Lambda-error alarm feeds CodeDeploy rollback. The API 5xx alarm alerts
-operators during an intentional quota-schema drain without aborting the deployment.
+The production backend retains only the live Lambda error alarm required by
+CodeDeploy rollback. Verify that it remains linked to the deployment group
+and that the operations SNS topic still delivers notifications. Review Lambda
+throttling, API 5xx, CloudFront 5xx and Cognito quota-guard errors manually.
+There are no separate alarms for these signals.
 
 The **Production Smoke** GitHub workflow is scheduled hourly on the default
 branch and checks `https://despensalista.com` without a paid Synthetics canary.
@@ -350,13 +344,9 @@ substitute a paid WAF or paid CloudFront plan without a new cost approval.
 
 The user set an estimated recurring **USD 1/month threshold for optional
 additions**. Whether this applies per feature or to their combined total still
-needs confirmation. As observed on 2026-10-05, the fixed net increase from
-the origin-secret migration and five alarms is about **USD 0.90/month**: the
-previous two secrets cost USD 0.80/month; three active stage secrets now cost
-USD 1.20/month, while the old nonproduction secret is pending deletion and no
-longer billed; the five new alarms add about USD 0.50/month. The current fixed
-project total for these resources is about **USD 1.70/month**, before variable
-usage. AWS usage prices are variable; retention and throttling do not impose a
+needs confirmation. With three stage secrets and one standard rollback
+alarm the estimated fixed cost for these resources is **USD 1.30/month**
+before free allowances, taxes and variable usage. AWS usage prices are variable; retention and throttling do not impose a
 hard spending cap. Recheck cost when traffic or release volume grows. The
 shared account already exceeded its free standard alarm allowance.
 
@@ -367,7 +357,7 @@ shared account already exceeded its free standard alarm allowance.
 | CloudFront FREE + included WAF | Not deployed | AWS returned distribution-ineligible validation errors; no orphan subscription/WebACL remains |
 | Standalone WAF | Excluded; at least USD 6/month before requests for one ACL + one rule | Above the approved USD 1/month ceiling |
 | Origin secrets | USD 1.20/month current; USD 0.40/month net increase vs previous two secrets, plus API calls | Exactly three active stage secrets at USD 0.40 each; the old nonproduction secret is pending deletion and not billed during that period |
-| Five standard alarms | About USD 0.50/month | Prod only. The managed-email guard shares the operations topic with the other four alarms. |
+| One standard alarm | Up to USD 0.10/month | Prod only. CodeDeploy uses the live Lambda error signal for rollback. |
 | Cognito managed-email guard | At the 35 admitted messages/day ceiling: DynamoDB at most USD 0.0041/month and Lambda below USD 0.01/month if shared free tiers are exhausted | On-demand atomic counters; denied/attack traffic is usage-based and not a spending cap |
 | API/Lambda logs | Expected below USD 1/month | 7/30-day retention; standard ingestion about USD 0.50/GB beyond shared allowance; no bodies/queries |
 | Lambda versions/alias and CodeDeploy all-at-once rollback | No fixed service fee | Existing runtime usage plus the Lambda-error deployment alarm; every prod release drains for the Lambda timeout plus five seconds until backend, frontend, and invalidation are verified |
@@ -751,9 +741,8 @@ non-recovery budget, and enough known users can exhaust its 30-message total eve
 with the per-recipient cap. The CustomMessage event has no trustworthy source IP,
 and a browser CAPTCHA can be bypassed by calling the public Cognito client API
 directly. A user-pool WAF/IP control starts at about USD 6/month before requests
-and CAPTCHA charges, above the approved USD 1/month feature ceiling. Intentional
-quota rejection and DynamoDB failure both increment the managed-email alarm.
-Verify a confirmed operations SNS subscription to receive those notifications.
+and CAPTCHA charges, above the approved USD 1/month feature ceiling. Inspect the guard function errors and logs to distinguish
+quota rejection from DynamoDB failure. Neither triggers a dedicated alarm.
 Lambda/DynamoDB work from denied attack traffic remains usage-based and is not
 hard-capped by the 35 admitted-message budget.
 
