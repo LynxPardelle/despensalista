@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyReleaseArtifact } from './release-artifact.mjs';
+import { publishMarker, releaseMarker, snapshotMarker } from './qa-release.mjs';
 
 const DEPLOYMENT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 const RECEIPT_NAME = 'deployment-receipt.json';
@@ -16,8 +17,9 @@ const STABLE_STACK_STATUSES = new Set([
   'IMPORT_ROLLBACK_COMPLETE',
 ]);
 
-function awsCli(args) {
+function awsCli(args, input) {
   const output = execFileSync('aws', [...args, '--output', 'json'], {
+    input,
     encoding: 'utf8', maxBuffer: 10 * 1024 * 1024,
     env: { ...process.env, AWS_PAGER: '' },
   });
@@ -298,6 +300,7 @@ async function restore(
   frontend,
   aws,
   wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
+  deploymentSha,
 ) {
   if (!state.functionName || !state.alias || !state.bucket || !state.distribution || !/^\d+$/.test(state.version)) {
     throw new Error('Invalid rollback state');
@@ -307,9 +310,13 @@ async function restore(
     await recoverProductionRollback(marker, aws, wait);
     return;
   }
+  const marker = state.stage === 'tst'
+    ? (deploymentSha ? releaseMarker(deploymentSha) : await snapshotMarker(frontend))
+    : undefined;
   restoreAlias(state, aws);
   aws(['s3', 'cp', frontend, `s3://${state.bucket}/`, '--recursive', '--cache-control', 'no-cache', '--only-show-errors']);
   aws(['s3', 'sync', frontend, `s3://${state.bucket}/`, '--delete', '--cache-control', 'no-cache', '--only-show-errors']);
+  publishMarker(state, marker, aws);
   aws(['cloudfront', 'create-invalidation', '--distribution-id', state.distribution, '--paths', '/*']);
 }
 
@@ -405,7 +412,8 @@ export function markProductionDrainVerified({
   return true;
 }
 
-export async function reconcilePublishedRelease({ stage, artifact, aws = awsCli }) {
+export async function reconcilePublishedRelease({ stage, artifact, deploymentSha, aws = awsCli }) {
+  const marker = stage === 'tst' ? releaseMarker(deploymentSha) : undefined;
   const state = await verifyPublishedRelease({ stage, artifact, aws });
   const frontend = path.join(
     artifact,
@@ -420,6 +428,7 @@ export async function reconcilePublishedRelease({ stage, artifact, aws = awsCli 
     '--recursive', '--cache-control', 'no-cache', '--only-show-errors',
   ]);
   aws(['s3', 'sync', frontend, `s3://${state.bucket}/`, '--delete', '--cache-control', 'no-cache', '--only-show-errors']);
+  publishMarker(state, marker, aws);
   const invalidation = aws([
     'cloudfront', 'create-invalidation',
     '--distribution-id', state.distribution,
@@ -548,6 +557,7 @@ export async function restoreRelease({
     path.join(artifact, 'payload', 'frontend', 'dist', 'frontend', 'browser'),
     aws,
     wait,
+    recorded.deploymentSha,
   );
 }
 
@@ -1198,7 +1208,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   } else if (command === 'activate' && location) {
     await activatePublishedRelease({ stage, artifact: location });
   } else if (command === 'reconcile' && location) {
-    await reconcilePublishedRelease({ stage, artifact: location });
+    await reconcilePublishedRelease({ stage, artifact: location, deploymentSha: extraLocation });
   } else if (command === 'record' && location && extraLocation && deploymentSha) {
     await recordPublishedRelease({ stage, artifact: location, directory: extraLocation, deploymentSha });
   } else if (command === 'release' && location && extraLocation && deploymentSha) {

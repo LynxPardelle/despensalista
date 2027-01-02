@@ -1,9 +1,22 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { markerKey, releaseMarker } from './qa-release.mjs';
 
-export async function verifyDeployment({ baseUrl, verifyFeedback = false, fetchImpl = fetch }) {
+export async function verifyDeployment({ baseUrl, verifyFeedback = false, testDeployment, fetchImpl = fetch }) {
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
+  if (testDeployment !== undefined) {
+    const expected = releaseMarker(testDeployment);
+    const response = await fetchImpl(`${normalizedBaseUrl}/${markerKey}`, {
+      ...requestOptions(), redirect: 'error', credentials: 'omit', cache: 'no-store',
+    });
+    if (response.status !== 200 || response.redirected ||
+        !/^application\/json(?:;|$)/i.test(response.headers.get('content-type')) ||
+        !/\bno-store\b/i.test(response.headers.get('cache-control')) ||
+        await response.text() !== expected) {
+      throw new Error('TEST frontend release marker did not match this deployment');
+    }
+  }
   await verifyJsonEndpoint({
     fetchImpl,
     label: 'frontend health',
@@ -46,12 +59,13 @@ export async function verifyWithRetries({
   attempts = 1,
   delayMs = 0,
   verifyFeedback = false,
+  testDeployment,
   fetchImpl = fetch,
 }) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      await verifyDeployment({ baseUrl, verifyFeedback, fetchImpl });
+      await verifyDeployment({ baseUrl, verifyFeedback, testDeployment, fetchImpl });
       return;
     } catch (error) {
       lastError = error;
@@ -137,6 +151,7 @@ async function main() {
     attempts,
     delayMs,
     verifyFeedback: options['verify-feedback'] === 'true',
+    testDeployment: options['test-deployment'],
   });
   process.stdout.write(`Smoke passed for ${options['base-url']}.\n`);
 }
