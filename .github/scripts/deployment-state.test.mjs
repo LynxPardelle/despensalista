@@ -347,7 +347,13 @@ test('reactivates an exact non-production release after manual rollback before r
 
   await activatePublishedRelease({ stage: 'tst', artifact, aws });
   await activatePublishedRelease({ stage: 'tst', artifact, aws });
-  await reconcilePublishedRelease({ stage: 'tst', artifact, aws });
+  const deploymentSha = 'b'.repeat(40);
+  await reconcilePublishedRelease({ stage: 'tst', artifact, deploymentSha, aws });
+  const marker = calls.findIndex(args => args[0] === 's3' && args[2] === '-');
+  assert.ok(marker > calls.findIndex(args => args[0] === 's3' && args[1] === 'sync'));
+  assert.ok(marker < calls.findIndex(args => args.includes('create-invalidation')));
+  assert.ok(calls[marker].includes('no-store'));
+  await assert.rejects(reconcilePublishedRelease({ stage: 'tst', artifact, aws }), /deployment commit/);
 
   assert.equal(aliasVersion, '12');
   assert.equal(calls.filter(args => args.includes('update-alias')).length, 1);
@@ -1112,6 +1118,7 @@ test('manual rollback uses the recorded stage version when a newer version has t
   });
   const aliasUpdate = calls.find(args => args.includes('update-alias'));
   assert.equal(aliasUpdate[aliasUpdate.indexOf('--function-version') + 1], '12');
+  assert.ok(calls.some(args => args[0] === 's3' && args[2] === '-' && args.includes('no-store')));
 });
 
 test('manual rollback protects switched households from contract version 2 writers', async () => {
